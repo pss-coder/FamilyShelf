@@ -38,7 +38,7 @@ export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRe
       })
       if (error) throw error
       const next = new URLSearchParams(window.location.search).get('next')
-      router.push(safeNextPath(next, '/owner'))
+      router.push(safeNextPath(next, '/libraries'))
     } catch (error: unknown) {
       setError(error instanceof Error ? error.message : 'An error occurred')
     } finally {
@@ -92,7 +92,18 @@ export function LoginForm({ className, ...props }: React.ComponentPropsWithoutRe
             </div>
             <div className="mt-4 text-center text-sm">
               Don&apos;t have an account?{' '}
-              <Link href="/auth/sign-up" className="underline underline-offset-4">
+              <Link
+                href="/auth/sign-up"
+                className="underline underline-offset-4"
+                onClick={(e) => {
+                  // Keep ?next (e.g. an invite link) when switching to sign-up.
+                  const next = new URLSearchParams(window.location.search).get('next')
+                  if (next) {
+                    e.preventDefault()
+                    router.push(`/auth/sign-up?next=${encodeURIComponent(next)}`)
+                  }
+                }}
+              >
                 Sign up
               </Link>
             </div>
