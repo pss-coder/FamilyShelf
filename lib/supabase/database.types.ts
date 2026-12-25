@@ -14,6 +14,49 @@ export type Database = {
   }
   public: {
     Tables: {
+      Book: {
+        Row: {
+          addedByMemberId: number | null
+          author: string
+          createdAt: string
+          id: number
+          libraryId: number
+          title: string
+        }
+        ComputedFields: never
+        Insert: {
+          addedByMemberId?: number | null
+          author: string
+          createdAt?: string
+          id?: never
+          libraryId: number
+          title: string
+        }
+        Update: {
+          addedByMemberId?: number | null
+          author?: string
+          createdAt?: string
+          id?: never
+          libraryId?: number
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "Book_addedByMemberId_fkey"
+            columns: ["addedByMemberId"]
+            isOneToOne: false
+            referencedRelation: "LibraryMember"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "Book_libraryId_fkey"
+            columns: ["libraryId"]
+            isOneToOne: false
+            referencedRelation: "Library"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       Library: {
         Row: {
           id: number
@@ -90,6 +133,49 @@ export type Database = {
           },
         ]
       }
+      ReadingProgress: {
+        Row: {
+          bookId: number
+          currentPage: number | null
+          id: number
+          memberId: number
+          status: Database["public"]["Enums"]["ReadingStatus"]
+          updatedAt: string
+        }
+        ComputedFields: never
+        Insert: {
+          bookId: number
+          currentPage?: number | null
+          id?: never
+          memberId: number
+          status?: Database["public"]["Enums"]["ReadingStatus"]
+          updatedAt?: string
+        }
+        Update: {
+          bookId?: number
+          currentPage?: number | null
+          id?: never
+          memberId?: number
+          status?: Database["public"]["Enums"]["ReadingStatus"]
+          updatedAt?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ReadingProgress_bookId_fkey"
+            columns: ["bookId"]
+            isOneToOne: false
+            referencedRelation: "Book"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ReadingProgress_memberId_fkey"
+            columns: ["memberId"]
+            isOneToOne: false
+            referencedRelation: "LibraryMember"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -104,6 +190,8 @@ export type Database = {
           token: string
         }[]
       }
+      can_view_book: { Args: { p_book_id: number }; Returns: boolean }
+      clear_my_progress: { Args: { p_book_id: number }; Returns: undefined }
       create_library: { Args: { p_name: string }; Returns: number }
       get_link_preview: {
         Args: { p_token: string }
@@ -129,8 +217,17 @@ export type Database = {
       }
       redeem_member_link: { Args: { p_token: string }; Returns: number }
       reset_member_link: { Args: { p_member_id: number }; Returns: string }
+      set_my_progress: {
+        Args: {
+          p_book_id: number
+          p_current_page?: number
+          p_status: Database["public"]["Enums"]["ReadingStatus"]
+        }
+        Returns: undefined
+      }
     }
     Enums: {
+      ReadingStatus: "not_started" | "reading" | "finished"
       Role: "owner" | "member"
     }
     CompositeTypes: {
@@ -259,6 +356,7 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
+      ReadingStatus: ["not_started", "reading", "finished"],
       Role: ["owner", "member"],
     },
   },

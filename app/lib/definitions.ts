@@ -45,6 +45,40 @@ export type LinkPreview = {
   ownerName: string | null
 }
 
+// ---- Books & reading progress -----------------------------------------------
+
+export type Book = Tables<'Book'>
+
+export type ReadingStatus = Enums<'ReadingStatus'>
+
+export type ReadingProgress = Tables<'ReadingProgress'>
+
+/** One member's progress on one book, with their name for display. */
+export type MemberProgress = {
+  memberId: number
+  memberName: string
+  status: ReadingStatus
+  currentPage: number | null
+  updatedAt: string
+}
+
+/** A row in the library's book list. */
+export type BookSummary = {
+  id: number
+  title: string
+  author: string
+  /** The signed-in member's own progress, or null if they haven't tracked this book. */
+  myProgress: MemberProgress | null
+  /** Everyone's progress (including mine). */
+  progress: MemberProgress[]
+}
+
+/** Everything the book page renders. */
+export type BookDetail = BookSummary & {
+  createdAt: string
+  addedByName: string | null
+}
+
 // ---- Server action results ---------------------------------------------------
 
 /**

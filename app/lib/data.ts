@@ -4,21 +4,29 @@
 // Security does that in the database. A library the user doesn't belong to
 // simply comes back as "no row", which is why guessing an ID shows Not Found.
 import type {
+  BookDetail,
+  BookSummary,
   LibraryDetail,
   LibrarySummary,
   LinkPreview,
+  MemberProgress,
   MemberView,
+  ReadingStatus,
 } from '@/app/lib/definitions'
 import { createClient } from '@/lib/supabase/server'
 
 // Member links are 43 URL-safe base64 characters (32 random bytes).
 const LINK_TOKEN_PATTERN = /^[A-Za-z0-9_-]{20,100}$/
 
-/** Parses a route param into a library id, or null if it can't be one. */
-export function parseLibraryId(value: string): number | null {
+/** Parses a route param into a positive numeric id, or null if it can't be one. */
+export function parseId(value: string): number | null {
   if (!/^\d{1,15}$/.test(value)) return null
   const id = Number(value)
   return id > 0 ? id : null
+}
+
+export function parseLibraryId(value: string): number | null {
+  return parseId(value)
 }
 
 export function isLinkToken(value: string): boolean {
@@ -121,5 +129,82 @@ export async function getLinkPreview(token: string): Promise<LinkPreview | null>
     libraryName: row.library_name,
     memberName: row.member_name,
     ownerName: row.owner_name ?? null,
+  }
+}
+
+// ---- Books -------------------------------------------------------------------
+
+type ProgressRow = {
+  memberId: number
+  status: ReadingStatus
+  currentPage: number | null
+  updatedAt: string
+}
+
+/**
+ * Attaches member names to raw progress rows. The names come from the
+ * library's member list we already loaded, so there's no extra query.
+ */
+function toMemberProgress(rows: ProgressRow[], detail: LibraryDetail) {
+  const names = new Map(detail.members.map((member) => [member.id, member.name]))
+  const progress: MemberProgress[] = rows
+    .map((row) => ({
+      memberId: row.memberId,
+      memberName: names.get(row.memberId) ?? 'Former member',
+      status: row.status,
+      currentPage: row.currentPage,
+      updatedAt: row.updatedAt,
+    }))
+    .sort((a, b) => a.memberName.localeCompare(b.memberName))
+  const myProgress = progress.find((entry) => entry.memberId === detail.currentMemberId) ?? null
+  return { progress, myProgress }
+}
+
+const BOOK_COLUMNS = 'id, title, author, createdAt, addedByMemberId, ReadingProgress(memberId, status, currentPage, updatedAt)'
+
+/** Every book in the library, A–Z, with everyone's progress. RLS limits rows to members. */
+export async function getLibraryBooks(detail: LibraryDetail): Promise<BookSummary[]> {
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from('Book')
+    .select(BOOK_COLUMNS)
+    .eq('libraryId', detail.library.id)
+    .order('title')
+
+  if (error) throw new Error(`Could not load books: ${error.message}`)
+
+  return data.map((book) => ({
+    id: book.id,
+    title: book.title,
+    author: book.author,
+    ...toMemberProgress(book.ReadingProgress, detail),
+  }))
+}
+
+/**
+ * One book, or null if it doesn't exist, isn't in this library, or the user
+ * can't see it. Filtering by libraryId too means /libraries/1/books/99 can't
+ * show a book from library 2 even if the user belongs to both.
+ */
+export async function getBookDetail(detail: LibraryDetail, bookId: number): Promise<BookDetail | null> {
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from('Book')
+    .select(BOOK_COLUMNS)
+    .eq('id', bookId)
+    .eq('libraryId', detail.library.id)
+    .maybeSingle()
+
+  if (error) throw new Error(`Could not load the book: ${error.message}`)
+  if (!data) return null
+
+  const addedBy = detail.members.find((member) => member.id === data.addedByMemberId)
+  return {
+    id: data.id,
+    title: data.title,
+    author: data.author,
+    createdAt: data.createdAt,
+    addedByName: addedBy?.name ?? null,
+    ...toMemberProgress(data.ReadingProgress, detail),
   }
 }

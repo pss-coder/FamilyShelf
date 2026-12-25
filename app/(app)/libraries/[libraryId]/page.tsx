@@ -3,12 +3,14 @@ import Link from 'next/link'
 import { Suspense } from 'react'
 
 import { loadLibrary } from './load-library'
+import { getLibraryBooks } from '@/app/lib/data'
+import { BookList } from '@/components/books/book-list'
 import { DeleteLibraryButton, LeaveLibraryButton } from '@/components/library/library-danger-actions'
 import { MemberList } from '@/components/library/member-list'
 import { PageHeader } from '@/components/library/page-header'
 import { RoleBadge } from '@/components/library/role-badge'
 import { LibraryDetailSkeleton } from '@/components/library/skeletons'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { buttonVariants } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 
 export default function LibraryPage({ params }: PageProps<'/libraries/[libraryId]'>) {
@@ -21,6 +23,8 @@ export default function LibraryPage({ params }: PageProps<'/libraries/[libraryId
 
 async function LibraryContent({ params }: { params: Promise<{ libraryId: string }> }) {
   const detail = await loadLibrary(params)
+  const books = await getLibraryBooks(detail)
+  const recentBooks = books.slice(0, 5)
   const { library, currentRole, members } = detail
   const isOwner = currentRole === 'owner'
 
@@ -69,24 +73,35 @@ async function LibraryContent({ params }: { params: Promise<{ libraryId: string 
         </CardContent>
       </Card>
 
-      {/* Books are the next phase: shown so the layout matches the wireframe. */}
       <Card>
-        <CardHeader>
+        <CardHeader className="border-b">
           <CardTitle className="flex items-center gap-2">
             <LibraryIcon className="size-4 text-muted-foreground" aria-hidden />
             Books
           </CardTitle>
-          <CardDescription>Adding and tracking books is coming soon.</CardDescription>
+          <CardDescription>
+            {books.length === 0
+              ? 'No books yet. Anyone in the library can add one.'
+              : `${books.length} ${books.length === 1 ? 'book' : 'books'} on the shelf.`}
+          </CardDescription>
+          <CardAction>
+            <Link href={`/libraries/${library.id}/books/new`} className={buttonVariants({ size: 'sm' })}>
+              <BookPlus aria-hidden />
+              Add
+            </Link>
+          </CardAction>
         </CardHeader>
-        <CardContent className="flex flex-col gap-2 sm:flex-row">
-          <Button variant="outline" size="lg" disabled>
-            <BookPlus aria-hidden />
-            Add books
-          </Button>
-          <Button variant="outline" size="lg" disabled>
-            {isOwner ? 'Manage books' : 'Manage my books'}
-          </Button>
-        </CardContent>
+        {books.length > 0 && (
+          <CardContent className="flex flex-col gap-2">
+            <BookList libraryId={library.id} books={recentBooks} />
+            <Link
+              href={`/libraries/${library.id}/books`}
+              className={buttonVariants({ variant: 'outline', className: 'w-full sm:w-auto sm:self-start' })}
+            >
+              {books.length > recentBooks.length ? `View all ${books.length} books` : 'Manage books'}
+            </Link>
+          </CardContent>
+        )}
       </Card>
 
       <div className="flex justify-end border-t pt-6">

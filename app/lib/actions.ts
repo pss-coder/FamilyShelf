@@ -17,7 +17,7 @@ import type { PostgrestError } from '@supabase/supabase-js'
 
 import { requireUser } from '@/app/lib/auth'
 import { getLinkPreview, isLinkToken } from '@/app/lib/data'
-import type { ActionState, LinkPreview, Role } from '@/app/lib/definitions'
+import type { ActionState, LinkPreview, ReadingStatus, Role } from '@/app/lib/definitions'
 import { Constants } from '@/lib/supabase/database.types'
 import { createClient } from '@/lib/supabase/server'
 
@@ -52,7 +52,7 @@ function friendlyError(error: PostgrestError, fallback: string): string {
     case '23514': // check_violation
       return error.message.includes('owner_has_user')
         ? 'Only members who have joined can be made owners.'
-        : 'Names must be between 1 and 80 characters.'
+        : 'Some of what you entered is empty or too long. Please check and try again.'
     case '42501': // insufficient_privilege / RLS rejected the row
       return "You don't have permission to do that."
     default:
@@ -303,4 +303,167 @@ export async function redeemLink(token: string): Promise<ActionState<{ libraryId
 
   revalidateApp()
   return { status: 'success', message: "You're in!", data: { libraryId: data } }
+}
+
+// ---- books -------------------------------------------------------------------
+// Any member may add, edit or delete books (RLS: is_library_member). Unlike
+// library settings, there's no owner-only check here: that's the point.
+
+type BookFields = { ok: true; title: string; author: string } | { ok: false; state: ActionState<{ bookId: number }> }
+
+function readBookFields(formData: FormData): BookFields {
+  const title = String(formData.get('title') ?? '').trim()
+  const author = String(formData.get('author') ?? '').trim()
+  const fieldErrors: Record<string, string> = {}
+  if (!title) fieldErrors.title = 'Title is required.'
+  else if (title.length > 200) fieldErrors.title = 'Title must be 200 characters or fewer.'
+  if (!author) fieldErrors.author = 'Author is required.'
+  else if (author.length > 120) fieldErrors.author = 'Author must be 120 characters or fewer.'
+
+  if (Object.keys(fieldErrors).length > 0) {
+    return { ok: false, state: { status: 'error', fieldErrors, fields: { title, author } } }
+  }
+  return { ok: true, title, author }
+}
+
+export async function addBook(
+  libraryId: number,
+  _prev: ActionState<{ bookId: number }>,
+  formData: FormData,
+): Promise<ActionState<{ bookId: number }>> {
+  await requireUser(`/libraries/${libraryId}/books/new`)
+
+  const fields = readBookFields(formData)
+  if (!fields.ok) return fields.state
+
+  const supabase = await createClient()
+  // A plain insert: RLS checks membership of libraryId, and a trigger records
+  // who added it. Non-members get an RLS error (42501).
+  const { data, error } = await supabase
+    .from('Book')
+    .insert({ libraryId, title: fields.title, author: fields.author })
+    .select('id')
+    .single()
+
+  if (error) {
+    return {
+      status: 'error',
+      message: friendlyError(error, 'Could not add the book.'),
+      fields: { title: fields.title, author: fields.author },
+    }
+  }
+
+  revalidateApp()
+  return { status: 'success', message: `Added “${fields.title}”.`, data: { bookId: data.id } }
+}
+
+export async function updateBook(
+  libraryId: number,
+  bookId: number,
+  _prev: ActionState<{ bookId: number }>,
+  formData: FormData,
+): Promise<ActionState<{ bookId: number }>> {
+  await requireUser(`/libraries/${libraryId}/books/${bookId}/edit`)
+
+  const fields = readBookFields(formData)
+  if (!fields.ok) return fields.state
+
+  const supabase = await createClient()
+  const { error, count } = await supabase
+    .from('Book')
+    .update({ title: fields.title, author: fields.author }, { count: 'exact' })
+    .eq('id', bookId)
+    .eq('libraryId', libraryId)
+
+  if (error) {
+    return {
+      status: 'error',
+      message: friendlyError(error, 'Could not save the book.'),
+      fields: { title: fields.title, author: fields.author },
+    }
+  }
+  if (!count) {
+    return {
+      status: 'error',
+      message: "That book wasn't found, or you don't have access to it.",
+      fields: { title: fields.title, author: fields.author },
+    }
+  }
+
+  revalidateApp()
+  return { status: 'success', message: 'Book saved.', data: { bookId } }
+}
+
+export async function deleteBook(libraryId: number, bookId: number): Promise<ActionState> {
+  await requireUser()
+
+  const supabase = await createClient()
+  // Its reading progress is removed with it (ON DELETE CASCADE).
+  const { error, count } = await supabase
+    .from('Book')
+    .delete({ count: 'exact' })
+    .eq('id', bookId)
+    .eq('libraryId', libraryId)
+
+  if (error) return { status: 'error', message: friendlyError(error, 'Could not delete the book.') }
+  if (!count) return { status: 'error', message: "That book wasn't found, or you don't have access to it." }
+
+  revalidateApp()
+  return { status: 'success', message: 'Book deleted.' }
+}
+
+// ---- reading progress --------------------------------------------------------
+// Only through RPCs that find "my" member row from the session, so there is
+// no way to pass someone else's member id.
+
+const READING_STATUSES = Constants.public.Enums.ReadingStatus
+
+export async function setMyProgress(
+  bookId: number,
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  await requireUser()
+
+  const rawStatus = String(formData.get('status') ?? '')
+  const rawPage = String(formData.get('currentPage') ?? '').trim()
+  const fields = { status: rawStatus, currentPage: rawPage }
+
+  if (!READING_STATUSES.includes(rawStatus as ReadingStatus)) {
+    return { status: 'error', fieldErrors: { status: 'Choose a reading status.' }, fields }
+  }
+  const status = rawStatus as ReadingStatus
+
+  let currentPage: number | undefined
+  if (rawPage !== '') {
+    if (!/^\d{1,6}$/.test(rawPage) || Number(rawPage) > 100000) {
+      return { status: 'error', fieldErrors: { currentPage: 'Enter a page number from 0 to 100000.' }, fields }
+    }
+    currentPage = Number(rawPage)
+  }
+
+  const supabase = await createClient()
+  const { error } = await supabase.rpc('set_my_progress', {
+    p_book_id: bookId,
+    p_status: status,
+    // Leaving the argument out stores NULL ("no page recorded").
+    ...(currentPage !== undefined ? { p_current_page: currentPage } : {}),
+  })
+
+  if (error) return { status: 'error', message: friendlyError(error, 'Could not save your progress.'), fields }
+
+  revalidateApp()
+  return { status: 'success', message: 'Progress saved.' }
+}
+
+export async function clearMyProgress(bookId: number): Promise<ActionState> {
+  await requireUser()
+
+  const supabase = await createClient()
+  const { error } = await supabase.rpc('clear_my_progress', { p_book_id: bookId })
+
+  if (error) return { status: 'error', message: friendlyError(error, 'Could not clear your progress.') }
+
+  revalidateApp()
+  return { status: 'success', message: 'Progress cleared.' }
 }
