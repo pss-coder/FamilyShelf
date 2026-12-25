@@ -55,6 +55,11 @@ export function ForgotPasswordForm({ className, ...props }: React.ComponentProps
               If you registered using your email and password, you will receive a password reset
               email.
             </p>
+            <div className="mt-4 text-center text-sm">
+              <Link href="/auth/login" className="underline underline-offset-4">
+                Back to sign in
+              </Link>
+            </div>
           </CardContent>
         </Card>
       ) : (
