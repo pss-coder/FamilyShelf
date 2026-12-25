@@ -22,6 +22,7 @@ export function LogoutButton() {
       router.push('/')
     } catch (error: unknown) {
       setError(error instanceof Error ? error.message : 'Unable to sign out')
+    } finally {
       setIsLoading(false)
     }
   }
