@@ -16,8 +16,8 @@ import { revalidatePath } from 'next/cache'
 import type { PostgrestError } from '@supabase/supabase-js'
 
 import { requireUser } from '@/app/lib/auth'
-import { isInviteToken } from '@/app/lib/data'
-import type { ActionState, Role } from '@/app/lib/definitions'
+import { getLinkPreview, isLinkToken } from '@/app/lib/data'
+import type { ActionState, LinkPreview, Role } from '@/app/lib/definitions'
 import { Constants } from '@/lib/supabase/database.types'
 import { createClient } from '@/lib/supabase/server'
 
@@ -78,7 +78,11 @@ export async function createLibrary(
   _prev: ActionState<{ libraryId: number }>,
   formData: FormData,
 ): Promise<ActionState<{ libraryId: number }>> {
-  await requireUser('/libraries/new')
+  const user = await requireUser('/libraries/new')
+  // The database refuses this too; checking here just gives a clearer message sooner.
+  if (user.isAnonymous) {
+    return { status: 'error', message: 'Create a FamilyShelf account to start your own library.' }
+  }
 
   const name = readName(formData, 'name', 'Library name')
   if (!name.ok) return { status: 'error', fieldErrors: { name: name.error }, fields: { name: name.raw } }
@@ -150,24 +154,30 @@ export async function deleteLibrary(libraryId: number): Promise<ActionState> {
 
 // ---- members -----------------------------------------------------------------
 
+type MemberLink = { memberId: number; name: string; path: string }
+
+/** The link is a URL *fragment*: browsers never send `#…` to servers, so it stays out of logs. */
+function linkPath(token: string) {
+  return `/join#${token}`
+}
+
 export async function addMember(
   libraryId: number,
-  _prev: ActionState<{ memberId: number; name: string }>,
+  _prev: ActionState<MemberLink>,
   formData: FormData,
-): Promise<ActionState<{ memberId: number; name: string }>> {
+): Promise<ActionState<MemberLink>> {
   await requireUser(`/libraries/${libraryId}/members`)
 
   const name = readName(formData, 'name', 'Name')
   if (!name.ok) return { status: 'error', fieldErrors: { name: name.error }, fields: { name: name.raw } }
 
   const supabase = await createClient()
-  // userId is left empty: the person links their account by opening their
-  // invite link. The database gives the row a fresh inviteToken.
-  const { data, error } = await supabase
-    .from('LibraryMember')
-    .insert({ libraryId, name: name.value, role: 'member' })
-    .select('id')
-    .single()
+  // One RPC creates the member and their link. The plaintext token is
+  // returned only this once; the database keeps just its hash.
+  const { data, error } = await supabase.rpc('add_member', {
+    p_library_id: libraryId,
+    p_name: name.value,
+  })
 
   if (error) {
     return {
@@ -177,11 +187,12 @@ export async function addMember(
     }
   }
 
+  const created = data[0]
   revalidateApp()
   return {
     status: 'success',
-    message: `${name.value} was added. Send them their invite link.`,
-    data: { memberId: data.id, name: name.value },
+    message: `${name.value} was added.`,
+    data: { memberId: created.member_id, name: name.value, path: linkPath(created.token) },
   }
 }
 
@@ -244,46 +255,52 @@ export async function leaveLibrary(libraryId: number): Promise<ActionState> {
   return { status: 'success', message: 'You left the library.' }
 }
 
-// ---- invitations -------------------------------------------------------------
+// ---- member links ------------------------------------------------------------
 
-/** Returns the invite path (`/join/<token>`); the browser adds its own origin. */
-export async function getInviteLink(memberId: number): Promise<ActionState<{ path: string }>> {
+/**
+ * Issues a new link for a guest (or not-yet-joined) member. The old link
+ * stops working and whoever was using it loses access straight away.
+ */
+export async function resetMemberLink(memberId: number): Promise<ActionState<{ path: string }>> {
   await requireUser()
 
   const supabase = await createClient()
-  const { data, error } = await supabase.rpc('get_invite_token', { p_member_id: memberId })
+  const { data, error } = await supabase.rpc('reset_member_link', { p_member_id: memberId })
 
-  if (error) return { status: 'error', message: friendlyError(error, 'Could not get the invite link.') }
-  if (!data) return { status: 'error', message: 'This member has already joined.' }
-
-  return { status: 'success', data: { path: `/join/${data}` } }
-}
-
-export async function acceptInvite(
-  token: string,
-  _prev: ActionState<{ libraryId: number }>,
-  formData: FormData,
-): Promise<ActionState<{ libraryId: number }>> {
-  await requireUser(`/join/${token}`)
-
-  if (!isInviteToken(token)) {
-    return { status: 'error', message: 'This invitation link is invalid or has already been used.' }
-  }
-
-  const name = readName(formData, 'name', 'Your name')
-  if (!name.ok) return { status: 'error', fieldErrors: { name: name.error }, fields: { name: name.raw } }
-
-  const supabase = await createClient()
-  const { data, error } = await supabase.rpc('accept_invite', { p_token: token, p_name: name.value })
-
-  if (error) {
-    return {
-      status: 'error',
-      message: friendlyError(error, 'Could not join the library.'),
-      fields: { name: name.value },
-    }
-  }
+  if (error) return { status: 'error', message: friendlyError(error, 'Could not reset the link.') }
 
   revalidateApp()
-  return { status: 'success', message: 'Welcome! You joined the library.', data: { libraryId: data } }
+  return { status: 'success', message: 'New link created.', data: { path: linkPath(data) } }
+}
+
+/**
+ * What a link is for. Callable signed out: the join page asks this before
+ * creating a guest session, so a bad link never creates a guest user.
+ */
+export async function previewLink(token: string): Promise<ActionState<LinkPreview>> {
+  const preview = await getLinkPreview(token)
+  if (!preview) {
+    return { status: 'error', message: 'This link is invalid or has been reset.' }
+  }
+  return { status: 'success', data: preview }
+}
+
+/**
+ * Ties the member to whoever is signed in: a guest session the join page
+ * just created, or a real account (which then replaces the link).
+ */
+export async function redeemLink(token: string): Promise<ActionState<{ libraryId: number }>> {
+  await requireUser('/libraries')
+
+  if (!isLinkToken(token)) {
+    return { status: 'error', message: 'This link is invalid or has been reset.' }
+  }
+
+  const supabase = await createClient()
+  const { data, error } = await supabase.rpc('redeem_member_link', { p_token: token })
+
+  if (error) return { status: 'error', message: friendlyError(error, 'Could not open the library.') }
+
+  revalidateApp()
+  return { status: 'success', message: "You're in!", data: { libraryId: data } }
 }

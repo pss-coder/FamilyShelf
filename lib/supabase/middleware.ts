@@ -39,7 +39,8 @@ export async function updateSession(request: NextRequest) {
   const user = data?.claims
 
   const pathname = request.nextUrl.pathname
-  const protectedPrefixes = ['/owner', '/libraries', '/join']
+  // /join is public: guests open their member link while signed out.
+  const protectedPrefixes = ['/owner', '/libraries']
   const isProtectedRoute = protectedPrefixes.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   )

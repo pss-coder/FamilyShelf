@@ -12,8 +12,8 @@ export type Library = Tables<'Library'>
 
 export type Role = Enums<'Role'>
 
-// Invite tokens live in the private "LibraryInvite" table, which clients
-// can't read; links are only ever fetched through RPC functions.
+// Member links live in the private "LibraryInvite" table as hashes only;
+// clients can't read it, and links are created/redeemed through RPC functions.
 export type LibraryMember = Tables<'LibraryMember'>
 
 // ---- View models (shapes the UI needs) ---------------------------------------
@@ -32,12 +32,14 @@ export type LibraryDetail = {
   currentRole: Role
   currentMemberId: number
   /** Owners first, then by name. */
-  members: LibraryMember[]
+  members: MemberView[]
 }
 
-/** What the Confirm Invitation page shows. */
-export type InvitePreview = {
-  libraryId: number
+/** A member row plus whether they joined as a guest (via their link, no account). */
+export type MemberView = LibraryMember & { isGuest: boolean }
+
+/** What the join page shows before anyone signs in. */
+export type LinkPreview = {
   libraryName: string
   memberName: string
   ownerName: string | null

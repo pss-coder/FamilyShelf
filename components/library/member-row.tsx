@@ -1,15 +1,15 @@
 'use client'
 
-import { Link2, UserMinus } from 'lucide-react'
+import { KeyRound, UserMinus } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import { useTransition } from 'react'
+import { useState, useTransition } from 'react'
 import { toast } from 'sonner'
 
-import { changeMemberRole, removeMember } from '@/app/lib/actions'
-import type { LibraryMember, Role } from '@/app/lib/definitions'
+import { changeMemberRole, removeMember, resetMemberLink } from '@/app/lib/actions'
+import type { MemberView, Role } from '@/app/lib/definitions'
 import { ConfirmDialog } from '@/components/library/confirm-dialog'
-import { copyInviteLink } from '@/components/library/copy-invite-link'
 import { RoleBadge } from '@/components/library/role-badge'
+import { ShowLinkDialog } from '@/components/library/show-link-dialog'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -27,7 +27,7 @@ const ROLE_ITEMS = [
 ] satisfies { value: Role; label: string }[]
 
 type MemberRowProps = {
-  member: LibraryMember
+  member: MemberView
   libraryId: number
   /** The viewer is an owner, so show the management controls. */
   canManage: boolean
@@ -39,8 +39,10 @@ type MemberRowProps = {
 export function MemberRow({ member, libraryId, canManage, isSelf, isLastOwner }: MemberRowProps) {
   const router = useRouter()
   const [rolePending, startRoleTransition] = useTransition()
-  const [linkPending, startLinkTransition] = useTransition()
+  const [newLinkPath, setNewLinkPath] = useState<string | null>(null)
   const hasJoined = member.userId !== null
+  // Guests and not-yet-joined members get in with a link; account members use their account.
+  const usesLink = !hasJoined || member.isGuest
 
   function handleRoleChange(role: Role | null) {
     if (!role || role === member.role) return
@@ -64,21 +66,26 @@ export function MemberRow({ member, libraryId, canManage, isSelf, isLastOwner }:
           </p>
           <div className="mt-1 flex flex-wrap gap-1.5">
             {!canManage && <RoleBadge role={member.role} />}
-            {!hasJoined && <Badge variant="outline">Invite pending</Badge>}
+            {!hasJoined && <Badge variant="outline">Link not used yet</Badge>}
+            {member.isGuest && <Badge variant="outline">Guest</Badge>}
           </div>
         </div>
       </div>
 
       {canManage && (
         <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap sm:justify-end">
-          {/* An unclaimed invite can't be an owner (DB check), and the last owner can't be demoted (DB trigger). */}
+          {/* Only account holders can be owners, and the last owner can't be demoted: both enforced by the DB. */}
           <Select
             items={ROLE_ITEMS}
             value={member.role}
             onValueChange={(value) => handleRoleChange(value as Role | null)}
-            disabled={rolePending || !hasJoined || isLastOwner}
+            disabled={rolePending || usesLink || isLastOwner}
           >
-            <SelectTrigger className="w-28" aria-label={`Role for ${member.name}`}>
+            <SelectTrigger
+              className="w-28"
+              aria-label={`Role for ${member.name}`}
+              title={usesLink ? 'Only members with a FamilyShelf account can be owners' : undefined}
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -90,15 +97,25 @@ export function MemberRow({ member, libraryId, canManage, isSelf, isLastOwner }:
             </SelectContent>
           </Select>
 
-          {!hasJoined && (
-            <Button
-              variant="outline"
-              disabled={linkPending}
-              onClick={() => startLinkTransition(() => copyInviteLink(member.id, member.name))}
-            >
-              <Link2 aria-hidden />
-              {linkPending ? 'Copying…' : 'Copy link'}
-            </Button>
+          {usesLink && (
+            <ConfirmDialog
+              trigger={
+                <Button variant="outline">
+                  <KeyRound aria-hidden />
+                  Reset link
+                </Button>
+              }
+              title={`Make a new link for ${member.name}?`}
+              description={
+                hasJoined
+                  ? `Their current link stops working and ${member.name} is signed out of this library until they open the new one.`
+                  : 'Their current link stops working. Send them the new one.'
+              }
+              confirmLabel="Make new link"
+              pendingLabel="Creating…"
+              onConfirm={() => resetMemberLink(member.id)}
+              onSuccess={(result) => setNewLinkPath(result.data?.path ?? null)}
+            />
           )}
 
           <ConfirmDialog
@@ -119,7 +136,7 @@ export function MemberRow({ member, libraryId, canManage, isSelf, isLastOwner }:
                 ? "You'll lose access to it straight away."
                 : hasJoined
                   ? 'They will lose access to it.'
-                  : 'Their invite link will stop working.'
+                  : 'Their link will stop working.'
             }
             confirmLabel="Remove member"
             pendingLabel="Removing…"
@@ -128,6 +145,8 @@ export function MemberRow({ member, libraryId, canManage, isSelf, isLastOwner }:
           />
         </div>
       )}
+
+      <ShowLinkDialog path={newLinkPath} memberName={member.name} onClose={() => setNewLinkPath(null)} />
     </li>
   )
 }

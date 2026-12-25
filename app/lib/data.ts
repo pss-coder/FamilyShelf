@@ -4,18 +4,15 @@
 // Security does that in the database. A library the user doesn't belong to
 // simply comes back as "no row", which is why guessing an ID shows Not Found.
 import type {
-  InvitePreview,
   LibraryDetail,
-  LibraryMember,
   LibrarySummary,
+  LinkPreview,
+  MemberView,
 } from '@/app/lib/definitions'
 import { createClient } from '@/lib/supabase/server'
 
-// Ask only for the columns the UI needs: smaller responses, and a schema
-// change can't silently send new (possibly sensitive) columns to the browser.
-const MEMBER_COLUMNS = 'id, libraryId, name, role, userId'
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// Member links are 43 URL-safe base64 characters (32 random bytes).
+const LINK_TOKEN_PATTERN = /^[A-Za-z0-9_-]{20,100}$/
 
 /** Parses a route param into a library id, or null if it can't be one. */
 export function parseLibraryId(value: string): number | null {
@@ -24,8 +21,8 @@ export function parseLibraryId(value: string): number | null {
   return id > 0 ? id : null
 }
 
-export function isInviteToken(value: string): boolean {
-  return UUID_PATTERN.test(value)
+export function isLinkToken(value: string): boolean {
+  return LINK_TOKEN_PATTERN.test(value)
 }
 
 /** Libraries the user belongs to, with their role in each. */
@@ -68,9 +65,11 @@ export async function getLibraryDetail(
   const supabase = await createClient()
 
   // Two independent queries: run them in parallel, not one after the other.
+  // Members come from an RPC because "is this member a guest?" lives in
+  // auth.users, which the browser-facing API can't read directly.
   const [libraryResult, membersResult] = await Promise.all([
     supabase.from('Library').select('id, name').eq('id', libraryId).maybeSingle(),
-    supabase.from('LibraryMember').select(MEMBER_COLUMNS).eq('libraryId', libraryId),
+    supabase.rpc('list_members', { p_library_id: libraryId }),
   ])
 
   if (libraryResult.error) {
@@ -81,7 +80,15 @@ export async function getLibraryDetail(
   }
   if (!libraryResult.data) return null
 
-  const members: LibraryMember[] = membersResult.data
+  const members: MemberView[] = membersResult.data.map((row) => ({
+    id: row.id,
+    libraryId: row.libraryId,
+    name: row.name,
+    role: row.role,
+    // Generated RPC types can't express nullable columns; unjoined members have no user.
+    userId: row.userId ?? null,
+    isGuest: row.is_guest,
+  }))
   const me = members.find((member) => member.userId === userId)
   if (!me) return null
 
@@ -98,22 +105,21 @@ export async function getLibraryDetail(
   }
 }
 
-/** Details for the Confirm Invitation page; null if the link is invalid or used. */
-export async function getInvitePreview(token: string): Promise<InvitePreview | null> {
-  if (!isInviteToken(token)) return null
+/** What a member link is for; null if it's invalid or has been reset. Works signed out. */
+export async function getLinkPreview(token: string): Promise<LinkPreview | null> {
+  if (!isLinkToken(token)) return null
 
   const supabase = await createClient()
-  const { data, error } = await supabase.rpc('get_invite_preview', { p_token: token })
+  const { data, error } = await supabase.rpc('get_link_preview', { p_token: token })
 
-  if (error) throw new Error(`Could not load the invitation: ${error.message}`)
+  if (error) throw new Error(`Could not check the link: ${error.message}`)
 
   const row = data[0]
   if (!row) return null
 
   return {
-    libraryId: row.library_id,
     libraryName: row.library_name,
     memberName: row.member_name,
-    ownerName: row.owner_name,
+    ownerName: row.owner_name ?? null,
   }
 }

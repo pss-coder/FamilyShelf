@@ -16,15 +16,16 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 
-type ConfirmDialogProps = {
+type ConfirmDialogProps<T> = {
   /** The element that opens the dialog, usually a Button. */
   trigger: React.ReactElement
   title: string
   description: React.ReactNode
   confirmLabel: string
   pendingLabel: string
-  onConfirm: () => Promise<ActionState>
-  onSuccess?: () => void
+  onConfirm: () => Promise<ActionState<T>>
+  /** Runs after a successful action, with its result (e.g. to show a new link). */
+  onSuccess?: (result: ActionState<T>) => void
 }
 
 /**
@@ -32,7 +33,7 @@ type ConfirmDialogProps = {
  * action runs (so the person sees progress), closes only on success, and
  * reports the outcome with a toast.
  */
-export function ConfirmDialog({
+export function ConfirmDialog<T = undefined>({
   trigger,
   title,
   description,
@@ -40,7 +41,7 @@ export function ConfirmDialog({
   pendingLabel,
   onConfirm,
   onSuccess,
-}: ConfirmDialogProps) {
+}: ConfirmDialogProps<T>) {
   const [open, setOpen] = useState(false)
   const [pending, startTransition] = useTransition()
 
@@ -50,7 +51,7 @@ export function ConfirmDialog({
       if (result.status === 'success') {
         if (result.message) toast.success(result.message)
         setOpen(false)
-        onSuccess?.()
+        onSuccess?.(result)
       } else {
         toast.error(result.message ?? 'Something went wrong.')
       }

@@ -34,18 +34,18 @@ export type Database = {
         Row: {
           createdAt: string
           memberId: number
-          token: string
+          tokenHash: string
         }
         ComputedFields: never
         Insert: {
           createdAt?: string
           memberId: number
-          token?: string
+          tokenHash: string
         }
         Update: {
           createdAt?: string
           memberId?: number
-          token?: string
+          tokenHash?: string
         }
         Relationships: [
           {
@@ -95,23 +95,40 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      accept_invite: {
-        Args: { p_name: string; p_token: string }
-        Returns: number
+      _hash_member_token: { Args: { p_token: string }; Returns: string }
+      _new_member_token: { Args: Record<PropertyKey, never>; Returns: string }
+      add_member: {
+        Args: { p_library_id: number; p_name: string }
+        Returns: {
+          member_id: number
+          token: string
+        }[]
       }
       create_library: { Args: { p_name: string }; Returns: number }
-      get_invite_preview: {
+      get_link_preview: {
         Args: { p_token: string }
         Returns: {
-          library_id: number
           library_name: string
           member_name: string
           owner_name: string
         }[]
       }
-      get_invite_token: { Args: { p_member_id: number }; Returns: string }
+      is_anonymous_user: { Args: { p_uid: string }; Returns: boolean }
       is_library_member: { Args: { lib: number }; Returns: boolean }
       is_library_owner: { Args: { lib: number }; Returns: boolean }
+      list_members: {
+        Args: { p_library_id: number }
+        Returns: {
+          id: number
+          is_guest: boolean
+          libraryId: number
+          name: string
+          role: Database["public"]["Enums"]["Role"]
+          userId: string
+        }[]
+      }
+      redeem_member_link: { Args: { p_token: string }; Returns: number }
+      reset_member_link: { Args: { p_member_id: number }; Returns: string }
     }
     Enums: {
       Role: "owner" | "member"

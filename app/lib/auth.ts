@@ -5,6 +5,8 @@ import { createClient } from '@/lib/supabase/server'
 export type CurrentUser = {
   id: string
   email: string | null
+  /** Signed in through a member link (Supabase anonymous sign-in), no account. */
+  isAnonymous: boolean
 }
 
 /**
@@ -22,6 +24,7 @@ export async function requireUser(nextPath = '/libraries'): Promise<CurrentUser>
 
   return {
     id: data.claims.sub,
-    email: typeof data.claims.email === 'string' ? data.claims.email : null,
+    email: typeof data.claims.email === 'string' && data.claims.email ? data.claims.email : null,
+    isAnonymous: data.claims.is_anonymous === true,
   }
 }

@@ -18,5 +18,5 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
 async function HeaderWithUser() {
   const user = await requireUser()
-  return <AppHeader email={user.email} />
+  return <AppHeader email={user.email} isGuest={user.isAnonymous} />
 }
