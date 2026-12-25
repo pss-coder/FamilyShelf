@@ -39,9 +39,12 @@ export async function updateSession(request: NextRequest) {
   const user = data?.claims
 
   const pathname = request.nextUrl.pathname
-  const isOwnerRoute = pathname === '/owner' || pathname.startsWith('/owner/')
+  const protectedPrefixes = ['/owner', '/libraries', '/join']
+  const isProtectedRoute = protectedPrefixes.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  )
 
-  if (!user && isOwnerRoute) {
+  if (!user && isProtectedRoute) {
     const url = request.nextUrl.clone()
     const next = `${pathname}${request.nextUrl.search}`
     url.pathname = '/auth/login'

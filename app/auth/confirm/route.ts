@@ -9,15 +9,15 @@ function authErrorRedirect(request: NextRequest, message: string) {
 }
 
 function getNextPath(next: string | null, origin: string) {
-  if (!next) return '/owner'
+  if (!next) return '/libraries'
 
   try {
     const url = new URL(next, origin)
-    if (url.origin !== origin) return '/owner'
+    if (url.origin !== origin) return '/libraries'
 
-    return safeNextPath(`${url.pathname}${url.search}${url.hash}`, '/owner', origin)
+    return safeNextPath(`${url.pathname}${url.search}${url.hash}`, '/libraries', origin)
   } catch {
-    return '/owner'
+    return '/libraries'
   }
 }
 

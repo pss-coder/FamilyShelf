@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 
 import { cn } from '@/lib/utils'
+import { safeNextPath } from '@/lib/safe-next-path'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import {
@@ -38,11 +39,14 @@ export function SignUpForm({ className, ...props }: React.ComponentPropsWithoutR
     }
 
     try {
+      // After confirming their email, return the person to where they started
+      // (e.g. their invite link), otherwise to their libraries.
+      const next = safeNextPath(new URLSearchParams(window.location.search).get('next'), '/libraries')
       const { error } = await supabase.auth.signUp({
         email,
         password,
         options: {
-          emailRedirectTo: `${window.location.origin}/owner`,
+          emailRedirectTo: `${window.location.origin}${next}`,
         },
       })
       if (error) throw error

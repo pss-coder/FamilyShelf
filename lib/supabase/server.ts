@@ -1,5 +1,8 @@
 import { createServerClient } from '@supabase/ssr'
+import { io } from 'next/cache'
 import { cookies } from 'next/headers'
+
+import type { Database } from './database.types'
 
 /**
  * If using Fluid compute: Don't put this client in a global variable. Always create a new client within each
@@ -8,7 +11,13 @@ import { cookies } from 'next/headers'
 export async function createClient() {
   const cookieStore = await cookies()
 
-  return createServerClient(
+  // With Cache Components, Next.js prerenders pages to check navigations
+  // and refuses `Date.now()` there. The Supabase auth client reads the clock
+  // as soon as it's constructed, so tell Next.js request-time IO follows.
+  // (Outside prerendering, e.g. in server actions, this resolves immediately.)
+  await io()
+
+  return createServerClient<Database>(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
     {
